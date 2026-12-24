@@ -3,6 +3,7 @@ import logger from '../config/logger.js';
 import { categoryForService } from '../config/eyeCare.js';
 import { isLocalDev } from '../middlewares/webhookGuard.js';
 import { normalisePhone, withCountryCode } from '../utils/phone.js';
+import { safeFields } from '../utils/fieldKey.js';
 
 /**
  * Service to interact with the Facebook Graph API to retrieve Lead details.
@@ -54,7 +55,7 @@ class MetaService {
     try {
       const graphUrl = `https://graph.facebook.com/v23.0/${leadgenId}`;
       const params = new URLSearchParams({
-        fields: 'field_data,campaign_name,ad_name,form_id',
+        fields: 'created_time,field_data,campaign_name,ad_name,form_id',
         access_token: accessToken,
       });
 
@@ -129,7 +130,7 @@ class MetaService {
       formName: metaLeadRaw.form_id ? `Form-${metaLeadRaw.form_id}` : 'Meta Form',
       metaLeadgenId: metaLeadRaw.id,
       createdAt: metaLeadRaw.created_time ? new Date(metaLeadRaw.created_time) : new Date(),
-      customFields: fields,
+      customFields: safeFields(fields),
     };
   }
 

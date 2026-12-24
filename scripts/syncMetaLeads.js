@@ -3,6 +3,7 @@ dotenv.config();
 
 import mongoose from 'mongoose';
 import Lead from '../src/models/Lead.js';
+import { safeFields } from '../src/utils/fieldKey.js';
 
 const GRAPH_VERSION = 'v23.0';
 const PAGE_LIMIT = 100;
@@ -104,7 +105,7 @@ function transformLead(raw, formName) {
     adName:        raw.ad_name || '',
     formName:      formName || (raw.form_id ? `Form-${raw.form_id}` : 'Meta Form'),
     metaLeadgenId: raw.id,
-    customFields:  fields,
+    customFields:  safeFields(fields),
     leadStatus:    'New',
     assignedTo:    null,
     createdAt:     leadDate,

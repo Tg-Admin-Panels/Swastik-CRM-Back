@@ -5,6 +5,7 @@ import connectDB from './config/db.js';
 import app from './app.js';
 import logger from './config/logger.js';
 import User from './models/User.js';
+import { startLeadInbox } from './services/metaLeadInbox.js';
 
 // "Today / overdue / upcoming" use the server clock: keep it on Indian time even on UTC hosts.
 process.env.TZ = process.env.TZ || 'Asia/Kolkata';
@@ -54,6 +55,7 @@ const startServer = async () => {
   // Run the admin seeding routine once Mongoose establishes a secure connection
   mongoose.connection.once('open', () => {
     seedAdminUser();
+    startLeadInbox(); // retries Meta leads that could not be saved
   });
 
   // Listen to HTTP requests

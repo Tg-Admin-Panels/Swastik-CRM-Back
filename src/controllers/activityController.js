@@ -7,12 +7,13 @@ import logger from '../config/logger.js';
 import asyncHandler from '../utils/asyncHandler.js';
 import { sendSuccess } from '../utils/responseFormatter.js';
 import { BadRequestError, ForbiddenError } from '../utils/errorHandler.js';
-import { findAccessibleLead, leadScope, actorName, assertCanChangeStage, wonStageNames, applyPaymentMode, applySurgeryDate, applySurgeryCost } from '../services/leadAccess.js';
+import { findAccessibleLead, leadScope, actorName, assertCanChangeStage, wonStageNames, applyStageSideEffects, applyPaymentMode, applySurgeryDate, applySurgeryCost } from '../services/leadAccess.js';
 import { logActivity, renderTemplate } from '../services/activityService.js';
 import { clickToCall, getTelephonyStatus } from '../services/telephonyService.js';
 import { sendEmail, emailEnabled, sendWhatsAppText, whatsappApiEnabled, waLink } from '../services/messagingService.js';
 import { isManagerOrAdmin } from '../middlewares/auth.js';
 import { filesForActivity } from '../services/fileStore.js';
+import metaService from '../services/metaService.js';
 
 /** Optionally schedules the next follow-up from a call/message log. */
 const scheduleFollowUp = async (lead, user, nextFollowUpAt, note) => {
@@ -75,6 +76,7 @@ export const logCall = asyncHandler(async (req, res) => {
   const files = await filesForActivity(lead._id, fileIds);
   const moving = newStatus && newStatus !== lead.leadStatus;
   if (moving) await assertCanChangeStage(req.user, lead.leadStatus, newStatus);
+  const stage = moving ? await applyStageSideEffects(lead, newStatus) : null;
   // Checked before the call is logged, so a missing payment mode saves nothing
   const paymentNote = moving
     ? await applyPaymentMode(lead, lead.leadStatus, newStatus, req.body.paymentMode) + applySurgeryDate(lead, lead.leadStatus, newStatus, req.body.surgeryAt)
@@ -103,6 +105,7 @@ export const logCall = asyncHandler(async (req, res) => {
     lead.history.push({ status: newStatus, changedBy: actorName(req.user), comment: `After call: ${outcome}${paymentNote}` });
     lead.leadStatus = newStatus;
     await lead.save();
+    if (stage?.category === 'won') metaService.notifyMetaConversion(lead).catch(() => {});
   }
   if (outcome === 'Wrong Number' && !newStatus && !(await wonStageNames()).includes(lead.leadStatus)) { // won leads stay won
     lead.leadStatus = 'Invalid Number';

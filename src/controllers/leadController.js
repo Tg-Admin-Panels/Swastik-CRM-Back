@@ -9,7 +9,7 @@ import { categoryForService } from '../config/eyeCare.js';
 import metaService from '../services/metaService.js';
 import { applyAutoAssign } from '../services/assignmentService.js';
 import { logActivity } from '../services/activityService.js';
-import { leadScope, findAccessibleLead, actorName, assertCanChangeStage, wonStageNames, applyPaymentMode, applySurgeryDate, applySurgeryCost, isGatedClose, stagesBeforeInterested } from '../services/leadAccess.js';
+import { leadScope, findAccessibleLead, actorName, assertCanChangeStage, wonStageNames, applyPaymentMode, applyStageSideEffects, applySurgeryDate, applySurgeryCost, isGatedClose, stagesBeforeInterested } from '../services/leadAccess.js';
 import { dropAgentHidden } from '../middlewares/agentRedact.js';
 import { notifyUser, notifyAdmins } from '../services/liveNotify.js';
 import { normalisePhone } from '../utils/phone.js';
@@ -132,16 +132,6 @@ const resolveAssignee = async (userId) => {
   const u = await User.findById(userId);
   if (!u || !u.isActive) throw new BadRequestError('Selected user does not exist or is inactive');
   return u;
-};
-
-const applyStageSideEffects = async (lead, newStatus, user) => {
-  const settings = await Settings.get();
-  const stage = settings.stages.find((s) => s.name === newStatus);
-  if (!stage) throw new BadRequestError(`Unknown stage "${newStatus}". Configure it in Settings first.`);
-  if (stage.category === 'won' && !lead.wonAt) lead.wonAt = new Date();
-  if (stage.category !== 'won') lead.wonAt = null;
-  if (stage.category !== 'open') lead.nextFollowUpAt = null;
-  return stage;
 };
 
 // ── CSV import ──────────────────────────────────────────────────────────────
@@ -450,7 +440,7 @@ export const updateLeadStatus = asyncHandler(async (req, res) => {
   const lead = await findAccessibleLead(req.user, req.params.id);
   const previous = lead.leadStatus;
   await assertCanChangeStage(req.user, previous, status);
-  const stage = await applyStageSideEffects(lead, status, req.user);
+  const stage = await applyStageSideEffects(lead, status);
 
   const paymentNote = await applyPaymentMode(lead, previous, status, paymentMode)
     + applySurgeryDate(lead, previous, status, surgeryAt)

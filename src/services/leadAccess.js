@@ -45,6 +45,18 @@ export const assertCanChangeStage = async (user, fromStatus, toStatus) => {
 // Stage names in the "won" category, for bulk checks.
 export const wonStageNames = async () => (await Settings.get()).stages.filter((s) => s.category === 'won').map((s) => s.name);
 
+// Win date and follow-up date that go with a stage. Every route that moves a lead must call this,
+// otherwise the sale is missing from the reports. Returns the stage.
+export const applyStageSideEffects = async (lead, newStatus) => {
+  const settings = await Settings.get();
+  const stage = settings.stages.find((s) => s.name === newStatus);
+  if (!stage) throw new BadRequestError(`Unknown stage "${newStatus}". Configure it in Settings first.`);
+  if (stage.category === 'won' && !lead.wonAt) lead.wonAt = new Date();
+  if (stage.category !== 'won') lead.wonAt = null;
+  if (stage.category !== 'open') lead.nextFollowUpAt = null;
+  return stage;
+};
+
 // Mode of payment is asked only when a lead leaves "New" for a working stage (DNP, Follow Up, Interested…),
 // and is required then if the lead has none. Closing as lost (invalid number, didn't enquire…) never needs it.
 // A mode sent on any other move is still accepted (e.g. a correction).

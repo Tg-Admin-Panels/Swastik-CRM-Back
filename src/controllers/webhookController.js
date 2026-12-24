@@ -1,5 +1,5 @@
 import logger from '../config/logger.js';
-import metaService from '../services/metaService.js';
+import { saveLeadEvent, processLeadInbox } from '../services/metaLeadInbox.js';
 import Lead from '../models/Lead.js';
 import { applyAutoAssign } from '../services/assignmentService.js';
 import { logActivity } from '../services/activityService.js';
@@ -7,7 +7,7 @@ import { categoryForService } from '../config/eyeCare.js';
 import Activity from '../models/Activity.js';
 import { normalisePhone } from '../utils/phone.js';
 import { isPlausiblePhone, HONEYPOT_FIELD } from '../middlewares/webhookGuard.js';
-import { sendSuccess } from '../utils/responseFormatter.js';
+import { sendSuccess, sendError } from '../utils/responseFormatter.js';
 import { ForbiddenError, BadRequestError } from '../utils/errorHandler.js';
 
 // 1. GET /webhook/meta - Verification endpoint called by Meta Developer Portal Setup
@@ -56,65 +56,29 @@ export const receiveWebhookEvent = async (req, res, next) => {
       throw new BadRequestError('Invalid webhook payload: Missing entry array');
     }
 
-    // Process all entries and change items asynchronously
+    // Store every lead first. Fetching the details can fail (expired token, Meta outage), and Meta does not
+    // send a lead again once we have answered 200.
+    let stored = 0;
     for (const entry of entries) {
-      const changes = entry.changes;
-      if (!Array.isArray(changes)) continue;
-
-      for (const change of changes) {
-        if (change.field === 'leadgen') {
-          const leadgenValue = change.value;
-          const leadgenId = leadgenValue?.leadgen_id;
-
-          if (!leadgenId) {
-            logger.warn('webhookController: change field matches "leadgen" but leadgen_id is missing.');
-            continue;
-          }
-
-          logger.info(`webhookController: Found valid leadgen event. leadgen_id = ${leadgenId}`);
-
-          // A. Double-check if this leadgenId has already been parsed and saved
-          const existingLead = await Lead.findOne({ metaLeadgenId: leadgenId });
-          if (existingLead) {
-            logger.info(`webhookController: Duplicate event skipped. Lead already exists in MongoDB with leadgen_id: ${leadgenId}`);
-            continue;
-          }
-
-          // B. Fetch actual detailed lead contents from Meta Graph API
-          const rawLeadData = await metaService.fetchLeadData(leadgenId);
-
-          // C. Transform flat key-values into our CRM format
-          const transformedLead = metaService.transformLeadData(rawLeadData);
-
-          // D. Repeat enquiry from a known phone number: log it on the existing lead instead of duplicating.
-          const samePhone = transformedLead.phone !== '0000000000' && await Lead.findOne({ phone: transformedLead.phone });
-          if (samePhone) {
-            samePhone.enquiryCount = (samePhone.enquiryCount || 1) + 1;
-            await samePhone.save();
-            await logActivity({ lead: samePhone, type: 'enquiry', message: `Repeat enquiry via Meta (${transformedLead.campaignName})`, meta: { leadgenId } });
-            logger.info(`webhookController: repeat enquiry for existing lead ${samePhone._id}`);
-            continue;
-          }
-
-          // E. Store the CRM record inside MongoDB, distributing it to the next agent if auto-assign is on
-          const newLead = new Lead(transformedLead);
-          newLead.history.push({ status: 'New', changedBy: 'System (Meta Webhook)', comment: 'Lead received from Meta Lead Ads' });
-          await applyAutoAssign(newLead);
-          await newLead.save();
-          await logActivity({ lead: newLead, type: 'lead_created', message: `Lead received from Meta (${newLead.campaignName})` });
-
-          logger.info(`✅ Successfully processed and saved Meta lead: "${newLead.name}" (${newLead.phone})`);
-
+      if (!Array.isArray(entry.changes)) continue;
+      for (const change of entry.changes) {
+        if (change.field !== 'leadgen') continue;
+        const { leadgen_id: leadgenId, form_id: formId, page_id: pageId } = change.value || {};
+        if (!leadgenId) {
+          logger.warn('webhookController: change field matches "leadgen" but leadgen_id is missing.');
+          continue;
         }
+        await saveLeadEvent({ leadgenId, formId, pageId: pageId || entry.id });
+        stored++;
       }
     }
 
-    // Always respond with a 200 OK to Meta quickly so they don't retry the request
-    return sendSuccess(res, 'Meta Webhook Event parsed and processed successfully');
+    sendSuccess(res, 'Meta webhook event received', { stored });
+    processLeadInbox(); // after the answer, so a slow Graph API never makes Meta wait
   } catch (error) {
-    // If webhook processing fails, log it but return 200/OK with error info so Facebook doesn't disable our webhook.
-    logger.error(`webhookController: Error processing Meta Webhook: ${error.message}`);
-    return sendSuccess(res, `Webhook received but error occurred during processing: ${error.message}`);
+    // Not stored: answer with an error so that Meta sends it again.
+    logger.error(`webhookController: Meta webhook not stored: ${error.message}`);
+    return sendError(res, 'Webhook event could not be stored', null, error.statusCode || 500);
   }
 };
 
