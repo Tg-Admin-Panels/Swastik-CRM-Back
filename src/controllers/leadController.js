@@ -36,6 +36,7 @@ export const buildLeadFilter = (query, user) => {
   if (query.priority) filter.priority = { $in: String(query.priority).split(',') };
   if (query.tag) filter.tags = { $in: String(query.tag).split(',') };
   if (query.campaign) filter.campaignName = new RegExp(escapeRegex(query.campaign), 'i');
+  if (query.adName) filter.adName = String(query.adName); // exact Meta ad name, from the "Ad" dropdown
   // Eye-care filters (exact match from dropdowns; free text for city / doctor / hospital / referral)
   if (query.diseaseCategory) filter.diseaseCategory = { $in: String(query.diseaseCategory).split(',') };
   if (query.diseaseName) filter.diseaseName = { $in: String(query.diseaseName).split(',') };
@@ -308,6 +309,17 @@ export const createLead = asyncHandler(async (req, res) => {
   }
 
   return sendSuccess(res, 'Lead created successfully', lead, 201);
+});
+
+// GET /api/leads/ad-names: Meta ad names on the leads this user can see, with lead counts (for the "Ad" filter)
+export const getAdNames = asyncHandler(async (req, res) => {
+  const rows = await Lead.aggregate([
+    { $match: { ...leadScope(req.user), adName: { $nin: [null, ''] } } },
+    { $group: { _id: '$adName', count: { $sum: 1 } } },
+    { $sort: { count: -1, _id: 1 } },
+    { $limit: 500 },
+  ]);
+  return sendSuccess(res, 'Ad names', rows.map((r) => ({ name: r._id, count: r.count })));
 });
 
 export const getLeads = asyncHandler(async (req, res) => {

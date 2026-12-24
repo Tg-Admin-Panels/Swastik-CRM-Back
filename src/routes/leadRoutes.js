@@ -19,6 +19,7 @@ router.post('/', validate(S.createLeadSchema), L.createLead);
 // Bulk data in or out is for managers and admins only (sales executives work lead by lead)
 router.get('/export', requireRole('admin'), L.exportLeads);
 router.get('/pipeline', L.getPipeline);
+router.get('/ad-names', L.getAdNames);
 router.post('/bulk', requireRole('admin'), validate(S.bulkSchema), L.bulkAction);
 router.post('/import/csv', requireRole('admin'), validate(S.importSchema), L.importLeadsFromCSV);
 
